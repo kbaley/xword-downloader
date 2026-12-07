@@ -6,11 +6,13 @@ namespace XwordDownloader
     public class Downloader
     {
         private readonly ILogger _logger;
+        private readonly ILogger<NewYorkTimes> _nytLogger;
         private readonly RunNotificationService _notificationService;
 
         public Downloader(ILoggerFactory loggerFactory)
         {
             _logger = loggerFactory.CreateLogger<Downloader>();
+            _nytLogger = loggerFactory.CreateLogger<NewYorkTimes>();
             _notificationService = new RunNotificationService(_logger);
         }
 
@@ -22,7 +24,7 @@ namespace XwordDownloader
 
             var attempts = new List<DownloadAttemptResult>
             {
-                await RunDownload("New York Times", () => new NewYorkTimes().DownloadPuzzle()),
+                await RunDownload("New York Times", () => new NewYorkTimes(_nytLogger).DownloadPuzzle()),
                 await RunDownload("Washington Post Sunday", () => new WaPoSunday().DownloadPuzzle()),
                 await RunDownload("Wall Street Journal", () => new WallStreetJournalContest().DownloadPuzzle())
             };

@@ -1,8 +1,9 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 
 namespace XwordDownloader;
 
-public class NewYorkTimes
+public class NewYorkTimes(ILogger<NewYorkTimes>? logger = null)
 {
     /// <summary>
     /// Download the New York Times crossword puzzles for the last specified number of days.
@@ -19,7 +20,7 @@ public class NewYorkTimes
         }
         var cookies = "NYT-S=" + nytsCookie;
 
-        using var httpClient = new HttpClient();
+        using var httpClient = new HttpClient(new CookiePresenceLoggingHandler(logger));
         httpClient.DefaultRequestHeaders.Add("Cookie", cookies);
 
         var requestUrl = $"https://www.nytimes.com/svc/crosswords/v3/36569100/puzzles.json?publish_type=daily&sort_order=asc&sort_by=print_date&limit={numberOfDays}";
@@ -59,5 +60,25 @@ public class NewYorkTimes
             puzzleIds.Add((puzzleId, isSunday));
         }
         return puzzleIds;
+    }
+
+    private sealed class CookiePresenceLoggingHandler(ILogger<NewYorkTimes>? logger)
+        : DelegatingHandler(new HttpClientHandler())
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken)
+        {
+            var hasNytCookie = request.Headers.TryGetValues("Cookie", out var headers) &&
+                headers.Any(header => header.Split(';').Any(cookie =>
+                    cookie.TrimStart().StartsWith("NYT-S=", StringComparison.Ordinal)));
+
+            logger?.LogInformation(
+                "Outgoing NYT request to {RequestPath}. NYT-S cookie present: {NytCookiePresent}.",
+                request.RequestUri?.AbsolutePath,
+                hasNytCookie);
+
+            return base.SendAsync(request, cancellationToken);
+        }
     }
 }

@@ -1,6 +1,8 @@
 using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.ApplicationInsights;
 using XwordDownloader;
 
 #if DEBUG
@@ -17,6 +19,8 @@ var host = new HostBuilder()
         services.AddApplicationInsightsTelemetryWorkerService();
         services.ConfigureFunctionsApplicationInsights();
     })
+    .ConfigureLogging(logging => logging.AddFilter<ApplicationInsightsLoggerProvider>(
+        typeof(NewYorkTimes).FullName, LogLevel.Information))
     .Build();
 
 host.Run();
