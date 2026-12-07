@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 
@@ -5,6 +7,8 @@ namespace XwordDownloader;
 
 public class NewYorkTimes(ILogger<NewYorkTimes>? logger = null)
 {
+    private const string DailyPuzzleUrl = "https://www.nytimes.com/svc/crosswords/v6/puzzle/daily";
+
     /// <summary>
     /// Download the New York Times crossword puzzles for the last specified number of days.
     ///
@@ -13,6 +17,8 @@ public class NewYorkTimes(ILogger<NewYorkTimes>? logger = null)
     /// </summary>
     public async Task<DownloadResult> DownloadPuzzle(int numberOfDays = 1)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(numberOfDays);
+
         var nytsCookie = Environment.GetEnvironmentVariable("NYTS_COOKIE") ?? "";
         if (string.IsNullOrEmpty(nytsCookie))
         {
@@ -22,28 +28,30 @@ public class NewYorkTimes(ILogger<NewYorkTimes>? logger = null)
 
         using var httpClient = new HttpClient(new CookiePresenceLoggingHandler(logger));
 
-        var requestUrl = $"https://www.nytimes.com/svc/crosswords/v3/36569100/puzzles.json?publish_type=daily&sort_order=asc&sort_by=print_date&limit={numberOfDays}";
-        using var puzzleListRequest = CreateRequest(requestUrl, cookies);
-        using var puzzleListResponse = await httpClient.SendAsync(puzzleListRequest);
-        puzzleListResponse.EnsureSuccessStatusCode();
+        var latest = await GetPuzzle(httpClient, $"{DailyPuzzleUrl}.json", cookies);
+        var puzzles = new List<(int Id, DateOnly PublicationDate)> { latest };
+        for (var daysBack = 1; daysBack < numberOfDays; daysBack++)
+        {
+            var date = latest.PublicationDate.AddDays(-daysBack).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            puzzles.Add(await GetPuzzle(httpClient, $"{DailyPuzzleUrl}/{date}.json", cookies));
+        }
+        puzzles.Reverse();
 
-        var jsonResponse = await puzzleListResponse.Content.ReadAsStringAsync();
-        var puzzleIds = ParsePuzzleIds(jsonResponse);
-
-        foreach (var puzzleId in puzzleIds)
+        foreach (var puzzle in puzzles)
         {
             // Default to left-handed. If you're right-handed, I'll take a pull request but I don't expect
             // anyone else to use this but me so it's hard-coded
             var printOption = "southpaw=true";
-            var puzzleUrl = $"https://www.nytimes.com/svc/crosswords/v2/puzzle/{puzzleId.PuzzleId}.pdf?{printOption}";
+            var puzzleUrl = $"https://www.nytimes.com/svc/crosswords/v2/puzzle/{puzzle.Id}.pdf?{printOption}";
             Console.WriteLine(puzzleUrl);
 
             using var request = CreateRequest(puzzleUrl, cookies);
             using var response = await httpClient.SendAsync(request);
-            await PdfDownloader.DownloadPdf($"{puzzleId}.pdf", response);
+            var fallbackName = (puzzle.Id, puzzle.PublicationDate.DayOfWeek == DayOfWeek.Sunday);
+            await PdfDownloader.DownloadPdf($"{fallbackName}.pdf", response);
         }
 
-        return DownloadResult.Succeeded($"Downloaded {puzzleIds.Count} puzzle(s).");
+        return DownloadResult.Succeeded($"Downloaded {puzzles.Count} puzzle(s).");
     }
 
     private static HttpRequestMessage CreateRequest(string url, string cookies)
@@ -54,18 +62,19 @@ public class NewYorkTimes(ILogger<NewYorkTimes>? logger = null)
         return request;
     }
 
-    private static List<(int PuzzleId, bool IsSunday)> ParsePuzzleIds(string jsonResponse)
+    private static async Task<(int Id, DateOnly PublicationDate)> GetPuzzle(HttpClient client, string url, string cookies)
     {
-        var puzzleIds = new List<(int, bool)>();
-        var jsonDoc = JsonDocument.Parse(jsonResponse);
-        foreach (var result in jsonDoc.RootElement.GetProperty("results").EnumerateArray())
-        {
-            var puzzleId = result.GetProperty("puzzle_id").GetInt32();
-            var printDate = result.GetProperty("print_date").GetDateTime();
-            var isSunday = printDate.DayOfWeek == DayOfWeek.Sunday;
-            puzzleIds.Add((puzzleId, isSunday));
-        }
-        return puzzleIds;
+        using var request = CreateRequest(url, cookies);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        using var response = await client.SendAsync(request);
+        response.EnsureSuccessStatusCode();
+
+        using var body = await response.Content.ReadAsStreamAsync();
+        using var json = await JsonDocument.ParseAsync(body);
+        var puzzle = json.RootElement;
+        return (
+            puzzle.GetProperty("id").GetInt32(),
+            DateOnly.ParseExact(puzzle.GetProperty("publicationDate").GetString()!, "yyyy-MM-dd", CultureInfo.InvariantCulture));
     }
 
     private sealed class CookiePresenceLoggingHandler(ILogger<NewYorkTimes>? logger)
