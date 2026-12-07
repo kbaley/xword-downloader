@@ -21,6 +21,7 @@ public class NewYorkTimes(ILogger<NewYorkTimes>? logger = null)
         var cookies = "NYT-S=" + nytsCookie;
 
         using var httpClient = new HttpClient(new CookiePresenceLoggingHandler(logger));
+        httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("xword-downloader/1.0");
         httpClient.DefaultRequestHeaders.Add("Cookie", cookies);
 
         var requestUrl = $"https://www.nytimes.com/svc/crosswords/v3/36569100/puzzles.json?publish_type=daily&sort_order=asc&sort_by=print_date&limit={numberOfDays}";
