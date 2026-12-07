@@ -21,14 +21,13 @@ public class NewYorkTimes(ILogger<NewYorkTimes>? logger = null)
         var cookies = "NYT-S=" + nytsCookie;
 
         using var httpClient = new HttpClient(new CookiePresenceLoggingHandler(logger));
-        httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("xword-downloader/1.0");
-        httpClient.DefaultRequestHeaders.Add("Cookie", cookies);
 
         var requestUrl = $"https://www.nytimes.com/svc/crosswords/v3/36569100/puzzles.json?publish_type=daily&sort_order=asc&sort_by=print_date&limit={numberOfDays}";
-        var response = await httpClient.GetAsync(requestUrl);
-        response.EnsureSuccessStatusCode();
+        using var puzzleListRequest = CreateRequest(requestUrl, cookies);
+        using var puzzleListResponse = await httpClient.SendAsync(puzzleListRequest);
+        puzzleListResponse.EnsureSuccessStatusCode();
 
-        var jsonResponse = await response.Content.ReadAsStringAsync();
+        var jsonResponse = await puzzleListResponse.Content.ReadAsStringAsync();
         var puzzleIds = ParsePuzzleIds(jsonResponse);
 
         foreach (var puzzleId in puzzleIds)
@@ -39,14 +38,20 @@ public class NewYorkTimes(ILogger<NewYorkTimes>? logger = null)
             var puzzleUrl = $"https://www.nytimes.com/svc/crosswords/v2/puzzle/{puzzleId.PuzzleId}.pdf?{printOption}";
             Console.WriteLine(puzzleUrl);
 
-            var request = new HttpRequestMessage(HttpMethod.Get, puzzleUrl);
-            request.Headers.Add("Cookie", cookies);
-
-            response = await httpClient.SendAsync(request);
+            using var request = CreateRequest(puzzleUrl, cookies);
+            using var response = await httpClient.SendAsync(request);
             await PdfDownloader.DownloadPdf($"{puzzleId}.pdf", response);
         }
 
         return DownloadResult.Succeeded($"Downloaded {puzzleIds.Count} puzzle(s).");
+    }
+
+    private static HttpRequestMessage CreateRequest(string url, string cookies)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Add("Cookie", cookies);
+        request.Headers.UserAgent.ParseAdd("xword-downloader/1.0");
+        return request;
     }
 
     private static List<(int PuzzleId, bool IsSunday)> ParsePuzzleIds(string jsonResponse)
@@ -75,9 +80,10 @@ public class NewYorkTimes(ILogger<NewYorkTimes>? logger = null)
                     cookie.TrimStart().StartsWith("NYT-S=", StringComparison.Ordinal)));
 
             logger?.LogInformation(
-                "Outgoing NYT request to {RequestPath}. NYT-S cookie present: {NytCookiePresent}.",
+                "Outgoing NYT request to {RequestPath}. NYT-S cookie present: {NytCookiePresent}. User-Agent: {UserAgent}.",
                 request.RequestUri?.AbsolutePath,
-                hasNytCookie);
+                hasNytCookie,
+                request.Headers.UserAgent.ToString());
 
             return base.SendAsync(request, cancellationToken);
         }
