@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Net.Http.Headers;
 using Microsoft.Extensions.Logging;
 
 namespace XwordDownloader;
@@ -26,18 +25,6 @@ public class NewYorkTimes(ILogger<NewYorkTimes>? logger = null)
 
         var requestUrl = $"https://www.nytimes.com/svc/crosswords/v3/36569100/puzzles.json?publish_type=daily&sort_order=asc&sort_by=print_date&limit={numberOfDays}";
         var response = await httpClient.GetAsync(requestUrl);
-        if (logger is not null)
-        {
-            var userAgentStatus = await ProbePuzzleList(requestUrl, cookies,
-                headers => headers.UserAgent.ParseAdd("xword-downloader/1.0"));
-            var acceptStatus = await ProbePuzzleList(requestUrl, cookies,
-                headers => headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json")));
-
-            logger.LogInformation(
-                "NYT header probe: baseline {BaselineStatus}, User-Agent only {UserAgentStatus}, Accept only {AcceptStatus}.",
-                (int)response.StatusCode, userAgentStatus, acceptStatus);
-        }
-
         response.EnsureSuccessStatusCode();
 
         var jsonResponse = await response.Content.ReadAsStringAsync();
@@ -59,29 +46,6 @@ public class NewYorkTimes(ILogger<NewYorkTimes>? logger = null)
         }
 
         return DownloadResult.Succeeded($"Downloaded {puzzleIds.Count} puzzle(s).");
-    }
-
-    private static async Task<int?> ProbePuzzleList(
-        string url, string cookie, Action<HttpRequestHeaders> addHeader)
-    {
-        using var client = new HttpClient(new HttpClientHandler()) { Timeout = TimeSpan.FromSeconds(12) };
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.Add("Cookie", cookie);
-        addHeader(request.Headers);
-
-        try
-        {
-            using var response = await client.SendAsync(request);
-            return (int)response.StatusCode;
-        }
-        catch (HttpRequestException)
-        {
-            return null;
-        }
-        catch (TaskCanceledException)
-        {
-            return null;
-        }
     }
 
     private static List<(int PuzzleId, bool IsSunday)> ParsePuzzleIds(string jsonResponse)
